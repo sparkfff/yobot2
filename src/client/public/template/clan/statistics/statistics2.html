@@ -4,10 +4,9 @@
 <head>
     <title>公会战 - 数据分析</title>
     <meta name='viewport' content='width=device-width, initial-scale=1' charset="utf-8" />
-   <script src="/yobot-depencency/vue@2.6.11/dist/vue.min.js"></script>
-    <script src="/yobot-depencency/axios@0.19.2/dist/axios.min.js"></script>
-    <script src="/yobot-depencency/element-ui@2.13.0/lib/index.js"></script>
-    <link rel="stylesheet" href="/yobot-depencency/element-ui@2.13.0/lib/theme-chalk/index.css">
+{% include 'partials/vue_head.html' %}
+<script defer src="/yobot-depencency/echarts@4.7.0/dist/echarts.min.js"></script>
+<script defer src="{{ url_for('yobot_static', filename='clan/statistics/statistics2.js') }}"></script>
     <style>
         .el-table td,
         .el-table th {
@@ -33,7 +32,7 @@
 </head>
 
 <body class="ui-clan ui-chart">
-    <div id="app" style="margin: 10px">
+    <div id="app" v-cloak style="margin: 10px">
         <el-page-header @back="location='..'" content="数据分析"></el-page-header>
         <h1 style="text-align:center">数据分析</h1>
         <!--以后有用-->
@@ -173,8 +172,5 @@
 </body>
 
 <script>var csrfToken = "{{ session['csrf_token'] }}"; var qqid = "{{ session['yobot_user'] }}"</script>
-<script src="/yobot-depencency/echarts@4.7.0/dist/echarts.min.js"></script>
-<script src="{{ url_for('yobot_static', filename='clan/statistics/statistics2.js') }}"></script>
-
 
 </html>

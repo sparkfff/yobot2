@@ -4,10 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>公会业绩表</title>
-  <script src="/yobot-depencency/vue@2.6.11/dist/vue.min.js"></script>
-  <script src="/yobot-depencency/axios@0.19.2/dist/axios.min.js"></script>
-  <script src="/yobot-depencency/element-ui@2.13.0/lib/index.js"></script>
-  <link rel="stylesheet" href="/yobot-depencency/element-ui@2.13.0/lib/theme-chalk/index.css">
+{% include 'partials/vue_head.html' %}
+<script defer src="{{ url_for('yobot_static', filename='clan/statistics/performance.js') }}"></script>
   {% include 'partials/ui_head.html' %}
   <link rel="stylesheet" href="{{ url_for('yobot_static', filename='clan/statistics/performance.css') }}">
 </head>
@@ -71,7 +69,6 @@
   <p v-else-if="loading">正在读取业绩数据……</p>
 </div>
 <script>var performanceCsrf = {{ session['csrf_token'] | tojson }};</script>
-<script src="{{ url_for('yobot_static', filename='clan/statistics/performance.js') }}"></script>
 {% include 'partials/ui_footer.html' %}
 </body>
 </html>

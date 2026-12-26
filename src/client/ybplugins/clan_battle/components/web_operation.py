@@ -2,14 +2,13 @@ import asyncio
 import logging
 from urllib.parse import urljoin
 
-import peewee
 from quart import Quart, jsonify, make_response, redirect, request, session, url_for
 
 from ...permissions import can_manage_clan, can_view_clan
 from ...templating import render_template
 from ...ybdata import Clan_challenge, Clan_group, Clan_member, User
 from ..exception import ClanBattleError
-from ..util import pcr_datetime, atqq
+from ..util import pcr_datetime, pcr_timestamp, atqq
 from .realize import send_group_notification
 from .tail_return_seconds import pending_compensations
 from .performance import PerformanceError, archive_records, report as performance_report, save_config
@@ -17,6 +16,51 @@ from .performance import PerformanceError, archive_records, report as performanc
 _logger = logging.getLogger(__name__)
 
 def register_routes(self, app: Quart):
+	# Build the same payloads for the first render and subsequent API reads.
+	def panel_data(group, user, membership):
+		return dict(
+			groupData=dict(group_id=group.group_id, group_name=group.group_name,
+				game_server=group.game_server, cycle=group.boss_cycle),
+			bossData=self._boss_data_dict(group),
+			base_cycle=group.boss_cycle,
+			selfData=dict(is_admin=can_manage_clan(user, membership), user_id=user.qqid),
+		)
+
+	def progress_data(group, user_id, is_admin, day):
+		report = self.get_report(group.group_id, None, None, day, nocache=True)
+		records = Clan_challenge.select().where(
+			Clan_challenge.gid == group.group_id, Clan_challenge.bid == group.battle_id,
+			Clan_challenge.challenge_pcrdate == day)
+		pending_ids = {tail.cid for tail in pending_compensations(self, records, group.game_server)}
+		return [dict(record, can_edit_return_seconds=(
+			user_id != 0 and record['record_id'] in pending_ids and
+			(is_admin or record['qqid'] == user_id))) for record in report]
+
+	def personal_data(group, qqid):
+		visited = User.get_or_none(qqid=qqid)
+		if visited is None:
+			return dict(code=20, message='user not found')
+		return dict(code=0, challenges=self.get_report(group.group_id, None, qqid, None, nocache=True),
+			game_server=group.game_server, user_info=dict(qqid=qqid, nickname=visited.nickname))
+
+	def settings_data(group):
+		return dict(groupData=dict(group_name=group.group_name, game_server=group.game_server,
+			battle_id=group.battle_id), privacy=group.privacy, notification=group.notification)
+
+	async def member_page(template, group, build_data, *, include_members=True, **context):
+		"""Only called after clan authorization. Keep the API fallback for failed reads."""
+		initial = None
+		if session.get('csrf_token'):
+			try:
+				data = build_data()
+				if include_members:
+					data['members'] = self.get_member_list(group.group_id)
+				initial = data
+			except Exception:
+				_logger.exception('Initial clan data unavailable for %s', template)
+		html = await render_template(template, initial=initial, **context)
+		return html, {'Cache-Control': 'private, no-store'}
+
 	@app.route(urljoin(self.setting['public_basepath'], 'clan/<int:group_id>/statistics/performance/'), methods=['GET'])
 	async def yobot_clan_performance(group_id):
 		if 'yobot_user' not in session:
@@ -84,10 +128,8 @@ def register_routes(self, app: Quart):
 			group_id=group_id, qqid=session['yobot_user'])
 		if not can_view_clan(user, is_member):
 			return await render_template('clan/unauthorized.html')
-		return await render_template(
-			'clan/panel.html',
-			is_member=is_member,
-		)
+		return await member_page('clan/panel.html', group,
+			lambda: panel_data(group, user, is_member), is_member=is_member)
 
 	@app.route(
 		urljoin(self.setting['public_basepath'],
@@ -104,9 +146,8 @@ def register_routes(self, app: Quart):
 			group_id=group_id, qqid=session['yobot_user'])
 		if not can_view_clan(user, is_member):
 			return await render_template('clan/unauthorized.html')
-		return await render_template(
-			'clan/subscribers.html',
-		)
+		return await member_page('clan/subscribers.html', group,
+			lambda: dict(group_name=group.group_name, subscribers=self.get_subscribe_list(group_id)))
 
 	@app.route(
 		urljoin(self.setting['public_basepath'],
@@ -162,21 +203,7 @@ def register_routes(self, app: Quart):
 					members=self.get_member_list(group_id),
 				)
 			elif action == 'get_data':
-				return jsonify(
-					code=0,
-					groupData={
-						'group_id': group.group_id,
-						'group_name': group.group_name,
-						'game_server': group.game_server,
-						'cycle': group.boss_cycle,
-					},
-					bossData=self._boss_data_dict(group),
-					base_cycle = group.boss_cycle,
-					selfData={
-						'is_admin': can_manage_clan(user, is_member),
-						'user_id': user_id,
-					}
-				)
+				return jsonify(code=0, **panel_data(group, user, is_member))
 			elif action == 'update_boss_data':
 				return jsonify(
 					code = 0,
@@ -184,27 +211,11 @@ def register_routes(self, app: Quart):
 					base_cycle = group.boss_cycle,
 				)
 			elif action == 'get_challenge':
-				d, _ = pcr_datetime(group.game_server)
-				report = self.get_report(
-					group_id,
-					None,
-					None,
-					pcr_datetime(group.game_server, payload['ts'])[0],
-					nocache=True,
-				)
-				records = Clan_challenge.select().where(
-					Clan_challenge.gid == group_id, Clan_challenge.bid == group.battle_id,
-					Clan_challenge.challenge_pcrdate == pcr_datetime(group.game_server, payload['ts'])[0])
-				pending_ids = {tail.cid for tail in pending_compensations(self, records, group.game_server)}
+				today, _ = pcr_datetime(group.game_server)
+				day, _ = pcr_datetime(group.game_server, payload['ts'])
 				is_admin = user_id != 0 and can_manage_clan(user, is_member)
-				report = [dict(record, can_edit_return_seconds=(
-					user_id != 0 and record['record_id'] in pending_ids and
-					(is_admin or record['qqid'] == user_id))) for record in report]
-				return jsonify(
-					code=0,
-					challenges=report,
-					today=d,
-				)
+				return jsonify(code=0, today=today,
+					challenges=progress_data(group, user_id, is_admin, day))
 			elif action == 'set_return_seconds':
 				cid = payload.get('record_id')
 				seconds = payload.get('return_seconds')
@@ -248,27 +259,13 @@ def register_routes(self, app: Quart):
 				return jsonify(code=0, record_id=cid, return_seconds=seconds,
 					recorded_return_seconds=seconds)
 			elif action == 'get_user_challenge':
-				report = self.get_report(
-					group_id,
-					None,
-					payload['qqid'],
-					None,
-					nocache=True,
-				)
-				try:
-					visited_user = User.get_by_id(payload['qqid'])
-				except peewee.DoesNotExist:
-					return jsonify(code=20, message='user not found')
-				return jsonify(
-					code=0,
-					challenges=report,
-					game_server=group.game_server,
-					user_info={
-						'qqid': payload['qqid'],
-						'nickname': visited_user.nickname,
-					}
-				)
+				return jsonify(**personal_data(group, payload['qqid']))
 			elif action == 'update_boss':
+				# Changes during the initial HTML/script download predate this long poll.
+				if 'initial_boss' in payload:
+					current = self._boss_data_dict(group)
+					if {str(k): v for k, v in current.items()} != payload['initial_boss']:
+						return jsonify(code=0, bossData=current, base_cycle=group.boss_cycle, notice=None)
 				try:
 					bossData, base_cycle, notice = await asyncio.wait_for(
 						asyncio.shield(
@@ -494,7 +491,7 @@ def register_routes(self, app: Quart):
 			_logger.error(e)
 			return jsonify(code=31, message=f'missing key: {str(e)}')
 		except asyncio.CancelledError:
-			pass
+			raise
 		except Exception as e:
 			_logger.exception(e)
 			return jsonify(code=40, message=f'server error, info:\n{str(e)}')
@@ -527,10 +524,8 @@ def register_routes(self, app: Quart):
 			group_id=group_id, qqid=session['yobot_user'])
 		if not can_view_clan(user, is_member):
 			return await render_template('clan/unauthorized.html')
-		return await render_template(
-			'clan/user.html',
-			qqid=qqid,
-		)
+		return await member_page('clan/user.html', group,
+			lambda: personal_data(group, qqid), qqid=qqid)
 
 	@app.route(
 		urljoin(self.setting['public_basepath'],
@@ -555,7 +550,8 @@ def register_routes(self, app: Quart):
 				'unauthorized.html',
 				limit='公会战管理员',
 				uath='成员')
-		return await render_template('clan/setting.html')
+		return await member_page('clan/setting.html', group,
+			lambda: settings_data(group), include_members=False)
 
 	@app.route(
 		urljoin(self.setting['public_basepath'],
@@ -596,16 +592,7 @@ def register_routes(self, app: Quart):
 				)
 			action = payload['action']
 			if action == 'get_setting':
-				return jsonify(
-					code=0,
-					groupData={
-						'group_name': group.group_name,
-						'game_server': group.game_server,
-						'battle_id': group.battle_id,
-					},
-					privacy=group.privacy,
-					notification=group.notification,
-				)
+				return jsonify(code=0, **settings_data(group))
 			elif action == 'put_setting':
 				group.game_server = payload['game_server']
 				group.notification = payload['notification']
@@ -736,6 +723,20 @@ def register_routes(self, app: Quart):
 			response.headers['Access-Control-Allow-Origin'] = '*'
 		return response
 
+	def viewer(group_id):
+		qqid = session.get('yobot_user')
+		if qqid is None:
+			return None, None
+		return User.get_or_none(qqid=qqid), Clan_member.get_or_none(group_id=group_id, qqid=qqid)
+
+	async def guest_page(group, template):
+		# Public shells still rely on the API's guest action allowlist.
+		if group.privacy & 0x1:
+			return await render_template(template)
+		if 'yobot_user' not in session:
+			return redirect(url_for('yobot_login', callback=request.path))
+		return await render_template('clan/unauthorized.html')
+
 	@app.route(
 		urljoin(self.setting['public_basepath'],
 				'clan/<int:group_id>/progress/'),
@@ -744,17 +745,15 @@ def register_routes(self, app: Quart):
 		group = self.get_clan_group(group_id=group_id)
 		if group is None:
 			return await render_template('404.html', item='公会'), 404
-		if not(group.privacy & 0x1):
-			if 'yobot_user' not in session:
-				return redirect(url_for('yobot_login', callback=request.path))
-			user = User.get_by_id(session['yobot_user'])
-			is_member = Clan_member.get_or_none(
-				group_id=group_id, qqid=session['yobot_user'])
-			if not can_view_clan(user, is_member):
-				return await render_template('clan/unauthorized.html')
-		return await render_template(
-			'clan/progress.html',
-		)
+		user, membership = viewer(group_id)
+		if not can_view_clan(user, membership):
+			return await guest_page(group, 'clan/progress.html')
+
+		def initial_progress():
+			day, _ = pcr_datetime(group.game_server)
+			return dict(today=day, day_start=pcr_timestamp(day, 0, group.game_server),
+				challenges=progress_data(group, user.qqid, can_manage_clan(user, membership), day))
+		return await member_page('clan/progress.html', group, initial_progress)
 
 	@app.route(
 		urljoin(self.setting['public_basepath'],
@@ -764,14 +763,8 @@ def register_routes(self, app: Quart):
 		group = self.get_clan_group(group_id=group_id)
 		if group is None:
 			return await render_template('404.html', item='公会'), 404
-		if not(group.privacy & 0x1):
-			if 'yobot_user' not in session:
-				return redirect(url_for('yobot_login', callback=request.path))
-			user = User.get_by_id(session['yobot_user'])
-			is_member = Clan_member.get_or_none(
-				group_id=group_id, qqid=session['yobot_user'])
-			if not can_view_clan(user, is_member):
-				return await render_template('clan/unauthorized.html')
-		return await render_template(
-			'clan/clan-rank.html',
-		)
+		user, membership = viewer(group_id)
+		if not can_view_clan(user, membership):
+			return await guest_page(group, 'clan/clan-rank.html')
+		return await member_page('clan/clan-rank.html', group,
+			lambda: dict(game_server=group.game_server), include_members=False)

@@ -7,40 +7,31 @@ var vm = new Vue({
         ],
         members: [],
         group_name: null,
-        activeIndex: '2',
     },
     mounted() {
-        var thisvue = this;
-        axios.post('../api/', {
-            action: 'get_subscribers',
-            csrf_token: csrf_token,
-        }).then(function (res) {
-            if (res.data.code == 0) {
-                for (sub of res.data.subscribers) {
-                    thisvue.subscribers[sub.boss-1].push(sub);
-                }
-                thisvue.group_name = res.data.group_name;
-                document.title = res.data.group_name + ' - 公会战设置';
-            } else {
-                thisvue.$alert(res.data.message, '获取数据失败');
-            }
-        }).catch(function (error) {
-            thisvue.$alert(error, '获取数据失败');
-        });
-        axios.post('../api/', {
-            action: 'get_member_list',
-            csrf_token: csrf_token,
-        }).then(function (res) {
-            if (res.data.code == 0) {
-                thisvue.members = res.data.members;
-            } else {
-                thisvue.$alert(res.data.message, '获取成员失败');
-            }
-        }).catch(function (error) {
-            thisvue.$alert(error, '获取成员失败');
-        });
+        const data = window.clanInitial;
+        if (data) {
+            this.showSubscribers(data, data.members);
+            return;
+        }
+        Promise.all([
+            axios.post('../api/', {action: 'get_subscribers', csrf_token: csrf_token}),
+            axios.post('../api/', {action: 'get_member_list', csrf_token: csrf_token}),
+        ]).then(([list, members]) => {
+            if (list.data.code !== 0) return this.$alert(list.data.message, '获取数据失败');
+            if (members.data.code !== 0) return this.$alert(members.data.message, '获取成员失败');
+            this.showSubscribers(list.data, members.data.members);
+        }).catch(error => this.$alert(error, '获取数据失败'));
     },
     methods: {
+        showSubscribers(data, members) {
+            this.members = members;
+            for (const sub of data.subscribers) {
+                this.subscribers[sub.boss - 1].push(sub);
+            }
+            this.group_name = data.group_name;
+            document.title = data.group_name + ' - 公会战预约';
+        },
         find_name: function (qqid) {
             for (m of this.members) {
                 if (m.qqid == qqid) {
@@ -48,28 +39,6 @@ var vm = new Vue({
                 }
             };
             return qqid;
-        },
-        handleSelect(key, keyPath) {
-            switch (key) {
-                case '1':
-                    window.location = '../';
-                    break;
-                case '2':
-                    window.location = '../subscribers/';
-                    break;
-                case '3':
-                    window.location = '../progress/';
-                    break;
-                case '4':
-                    window.location = '../statistics/';
-                    break;
-                case '5':
-                    window.location = `../my/`;
-                    break;
-                case '6':
-                    window.location = `../clan-rank/`;
-                    break;
-            }
         },
     },
     delimiters: ['[[', ']]'],

@@ -4,11 +4,7 @@
 <head>
 	<meta name='viewport' content='width=device-width, initial-scale=1' charset="utf-8" />
 	<title>公主连结公会战面板</title>
-	<script src="/yobot-depencency/vue@2.6.11/dist/vue.min.js"></script>
-	<script src="/yobot-depencency/axios@0.19.2/dist/axios.min.js"></script>
-	<script src="/yobot-depencency/element-ui@2.13.0/lib/index.js"></script>
-	<link rel="stylesheet" href="/yobot-depencency/element-ui@2.13.0/lib/theme-chalk/index.css">
-	<script src="/yobot-depencency/jquery@2.1.1/jquery.min.js"></script>
+{% with use_axios=false %}{% include 'partials/vue_head.html' %}{% endwith %}
 
 	<link rel="stylesheet" href="/yobot-depencency/yocool@final/princessadventure/style.css">
 
@@ -71,7 +67,7 @@
 			</g>
 		</svg>
 	</div><br>
-	<div id="app">
+	<div id="app" v-cloak>
 		<a href="{{ url_for('yobot_user_info', qqid=user.qqid) }}"><el-avatar :src="'https://q1.qlogo.cn/g?b=qq&nk=' + {{user.qqid}} + '&s=140'"></el-avatar>
 		<h4>欢迎，{{ user.nickname }}</h4></a>
 		{% if user.authority_group < 10 -%}
@@ -107,35 +103,8 @@
 {% include 'partials/ui_footer.html' %}
 </body>
 <script>
-    if (!Object.defineProperty) {
-        alert('浏览器版本过低');
-    }
-    new Vue({
-        el: '#app',
-        data: {
-            addr: [],
-        },
-        mounted() {
-            var thisvue = this;
-            axios.get('{{ url_for("yobot_api_iplocation", ip=session["last_login_ipaddr"]) }}').then(function (res) {
-                thisvue.addr = res.data;
-            }).catch(function (error) {
-                console.log(error);
-                thisvue.addr = ['未知'];
-            });
-        },
-        methods: {
-            from_ts: function (ts) {
-                if (ts == 0) {
-                    return '-';
-                }
-                var nd = new Date();
-                nd.setTime(ts * 1000);
-                return nd.toLocaleString('chinese', { hour12: false });
-            },
-        },
-        delimiters: ['[[', ']]'],
-    })
+    document.addEventListener('DOMContentLoaded', function () {
+        new Vue({el: '#app', delimiters: ['[[', ']]']});
+    });
 </script>
-
 </html>

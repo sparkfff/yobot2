@@ -89,55 +89,35 @@ var vm = new Vue({
             ],
         },
         colorList: ['#c23531','#2f4554', '#61a0a8', '#d48265', '#91c7ae','#749f83',  '#ca8622', '#bda29a','#6e7074', '#546570', '#c4ccd3'],                
-        challengeChart: null,
-        bossDmgChart: null,
-        missChart: null,
-        lastChart: null,
-        bossBloodChart: null,
-        totalTimeChart: null,
-        bossHitChart: null,
-        personalProgressChart: null,
-        personalTimeChart: null,
-        totalDamageChart: null,
         isLoading: true,
-        selectingTab: "table",
+        selectingTab: 'total',
         selectingQQid: parseInt(qqid)
     },
     mounted() {
-        this.bossDmgChart = echarts.init(document.getElementById("bossDmgChart"));
-        this.challengeChart = echarts.init(document.getElementById("challengeChart"));
-        this.sumDmgChart = echarts.init(document.getElementById("sumDmgChart"));
-        this.missChart = echarts.init(document.getElementById("missChart"));
-        this.lastChart = echarts.init(document.getElementById("lastChart"));
-        this.bossBloodChart = echarts.init(document.getElementById("bossBloodChart"));
-        this.totalTimeChart = echarts.init(document.getElementById("totalTimeChart"));
-        this.bossHitChart = echarts.init(document.getElementById("bossHitChart"));
-        this.personalProgressChart = echarts.init(document.getElementById("personalProgressChart"));
-        this.personalTimeChart = echarts.init(document.getElementById("personalTimeChart"));
-        this.totalDamageChart = echarts.init(document.getElementById("totalDamageChart"));
-        this._resizeListener = this.resizeAll.bind(this);
-        window.addEventListener('resize', this._resizeListener);
-        this.selectingTab = "total";
+        // Keep ECharts instances out of Vue's reactive data. Hidden tabs have no width.
+        this._charts = new Map();
+        window.addEventListener('resize', this.resizeAll);
         this.fetchData();
     },
     beforeDestroy() {
-        window.removeEventListener('resize', this._resizeListener);
+        window.removeEventListener('resize', this.resizeAll);
+        this._charts.forEach(chart => chart.dispose());
+        this._charts.clear();
     },
     watch: {
-        containTailAndContinue: function() {
-            this.init();
+        containTailAndContinue() {
+            if (this.isLoading) return;
+            this.initGlobalTableData();
+            this.scheduleCharts();
         },
-        selectingQQid: function() {
-            this.initChart(this.playerDamage(this.selectingQQid).bossDamageList);
-            this.initPlayerData();
+        selectingQQid() {
+            if (this.selectingTab === 'player') this.scheduleCharts();
         },
-        selectingTab: function() {
-            this.init();
-            this.$nextTick(this.resizeAll);
+        selectingTab() {
+            this.scheduleCharts();
         },
-        range: function() {
-            this.refreshData();
-            this.init();
+        range() {
+            if (!this.isLoading) this.refreshData();
         },
     },
 
@@ -160,7 +140,7 @@ var vm = new Vue({
                 }
                 that.allChallenges = res.data.challenges;
                 that.members = res.data.members;
-                if (that.members.filter((elem) => {return elem.qqid == that.selectingQQid}).length == 0) {
+                if (that.members.length && !that.members.some(member => member.qqid == that.selectingQQid)) {
                     that.selectingQQid = that.members[0].qqid;
                 }
                 that.refreshData();
@@ -194,27 +174,55 @@ var vm = new Vue({
                 member.challenges = this.challengeMap[member.qqid];
             }
             this.sortAndDivide();
-            this.init();
-            this.isLoading = false;
-        },
-
-        init: function() {
             this.initTotalDamage();
             this.initPlayerDamage();
             this.initGlobalTableData();
-            this.initPlayerData();
-            if (this.selectingTab === 'total') {
-                this.initChart(this.totalDamage.bossDamageList);
-            }
-            else if (this.selectingTab === 'channel') {
-                this.initChart(this.totalDamage.bossDamageList);
-            }
-            else {
-                this.initChart(this.playerDamage(this.selectingQQid).bossDamageList);
-            }
+            this.isLoading = false;
+            this.scheduleCharts();
         },
-        // function for init
-        initChart: function(bossDamageList) {
+
+        scheduleCharts() {
+            if (this.isLoading || this._chartsPending) return;
+            this._chartsPending = true;
+            this.$nextTick(() => {
+                this._chartsPending = false;
+                if (this._isDestroyed || !this.totalDamage.bossDamageList) return;
+                const player = this.selectingTab === 'player';
+                const damage = player ? this.playerDamage(this.selectingQQid) : this.totalDamage;
+                const bosses = damage ? damage.bossDamageList : {};
+                this.renderSharedCharts(bosses);
+                if (this.selectingTab === 'channel') this.renderClanCharts();
+                if (player) {
+                    this.renderPlayerSum(bosses);
+                    this.initPlayerData();
+                }
+            });
+        },
+
+        chart(id) {
+            const element = document.getElementById(id);
+            if (!this._charts.has(id)) {
+                this._charts.set(id, echarts.init(element));
+            } else {
+                this.resizeChart(this._charts.get(id));
+            }
+            return this._charts.get(id);
+        },
+
+        resizeChart(chart) {
+            const el = chart.getDom();
+            if (!el.clientWidth || !el.clientHeight) return;
+            const style = getComputedStyle(el);
+            const width = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            const height = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+            if (width !== chart.getWidth() || height !== chart.getHeight()) chart.resize();
+        },
+
+        resizeAll() {
+            this._charts.forEach(chart => this.resizeChart(chart));
+        },
+
+        renderSharedCharts(bossDamageList) {
             let temp = this.bossAverageDamageForChart(bossDamageList, this.containTailAndContinue);
             let option = {
                 title: {
@@ -263,6 +271,11 @@ var vm = new Vue({
                     }
                 }]
             }
+            this.chart('bossDmgChart').setOption(option);
+            this.chart('challengeChart').setOption(option2);
+        },
+
+        renderPlayerSum(bossDamageList) {
             let temp3 = this.bossSumDamageForChart(bossDamageList);
             let option3 = {
                 title: {
@@ -292,6 +305,10 @@ var vm = new Vue({
                     }
                 }]
             }
+            this.chart('sumDmgChart').setOption(option3);
+        },
+
+        renderClanCharts() {
             let temp4 = this.bossMissForChart(this.globalTableData);
             let option4 = {
                 title: {
@@ -314,7 +331,7 @@ var vm = new Vue({
                 },
                 yAxis: {
                     type: 'value',
-                    max: Math.max.apply(temp4[1]),
+                    max: Math.max(1, ...temp4[1]),
                     min: 0
                 },
                 series: [{
@@ -609,32 +626,17 @@ var vm = new Vue({
             };
 
 
-            this.bossDmgChart.setOption(option);
-            this.challengeChart.setOption(option2);
-            this.sumDmgChart.setOption(option3);
-            this.missChart.setOption(option4);
-            this.lastChart.setOption(option5);
-            try{
-                // 这里有时会出现一个错误，原因未知
-                this.bossBloodChart.setOption(option6);
-            }catch(e){console.error(e)}
-            this.totalTimeChart.setOption(option7);
-            this.bossHitChart.setOption(option8);
-            this.totalDamageChart.setOption(option9);
-        },
-
-        resizeAll: function() {
-            this.bossDmgChart.resize();
-            this.challengeChart.resize();
-            this.sumDmgChart.resize();
-            this.missChart.resize();
-            this.lastChart.resize();
-            this.bossBloodChart.resize();
-            this.totalTimeChart.resize();
-            this.personalProgressChart.resize();
-            this.personalTimeChart.resize();
-            this.bossHitChart.resize();
-            this.totalDamageChart.resize();
+            this.chart('missChart').setOption(option4);
+            this.chart('lastChart').setOption(option5);
+            // ECharts 4 needs multiple time intervals to build a piecewise gradient.
+            if (temp6[1].length < 2) {
+                delete option6.visualMap;
+                if (temp6[1].length) option6.color = [temp6[1][0].color];
+            }
+            this.chart('bossBloodChart').setOption(option6, true);
+            this.chart('totalTimeChart').setOption(option7);
+            this.chart('bossHitChart').setOption(option8);
+            this.chart('totalDamageChart').setOption(option9);
         },
 
         initPlayerData: function() {
@@ -764,8 +766,8 @@ var vm = new Vue({
                 ]
             };
 
-            this.personalTimeChart.setOption(option1)
-            this.personalProgressChart.setOption(option2)
+            this.chart('personalTimeChart').setOption(option1);
+            this.chart('personalProgressChart').setOption(option2);
 
         },
 
@@ -844,8 +846,8 @@ var vm = new Vue({
 
         initGlobalTableData: function () {
             this.globalTableData = [];
+            const sum = this.totalSumDamage();
             for (const member of this.members) {
-                const sum = this.totalSumDamage();
                 const pdmg = this.playerDamage(member.qqid);
                 const playerSum = this.playerSumDamage(member.qqid);
                 const tempAvgDmg = this.playerAverageDamage(member.qqid, this.containTailAndContinue);
@@ -862,6 +864,7 @@ var vm = new Vue({
                 }
                 this.globalTableData.push(dict);
             }
+            this.globalTableData.sort((a, b) => b.sumDmg - a.sumDmg);
         },
 
         tsToDay: function (ts) {
@@ -931,7 +934,7 @@ var vm = new Vue({
             return Object.keys(map).map(name => ({name: name, value: map[name]}));
         },
         bossBloodForChart: function() {
-            const challs = this.challenges.sort((a, b) => a.challenge_time - b.challenge_time);
+            const challs = this.challenges.slice().sort((a, b) => a.challenge_time - b.challenge_time);
             let bosses = [];
             let nowBoss, lastPosition, lastCircle;
             for (const i in challs) {
@@ -1053,10 +1056,9 @@ var vm = new Vue({
         },
 
         membersDamageForChart: function(globalTableData) {
-            const data = globalTableData.sort((a, b) => b.sumDmg - a.sumDmg);
-            const full = data.map(elem => elem.sumDmg);
-            const average = data.map(elem => elem.avgDmg);
-            const names = data.map(elem => elem.nickname);
+            const full = globalTableData.map(elem => elem.sumDmg);
+            const average = globalTableData.map(elem => elem.avgDmg);
+            const names = globalTableData.map(elem => elem.nickname);
             return [names, full, average];
         },
 

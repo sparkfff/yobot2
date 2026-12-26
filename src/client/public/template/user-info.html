@@ -4,10 +4,7 @@
 <head>
 	<meta name='viewport' content='width=device-width, initial-scale=1' charset="utf-8" />
 	<title>个人中心</title>
-	<script src="/yobot-depencency/vue@2.6.11/dist/vue.min.js"></script>
-	<script src="/yobot-depencency/axios@0.19.2/dist/axios.min.js"></script>
-	<script src="/yobot-depencency/element-ui@2.13.0/lib/index.js"></script>
-	<link rel="stylesheet" href="/yobot-depencency/element-ui@2.13.0/lib/theme-chalk/index.css">
+{% include 'partials/vue_head.html' %}
 	<style>
 		.el-page-header {
 			display: flex;
@@ -35,7 +32,7 @@
 </head>
 
 <body class="ui-account">
-	<div id="app">
+	<div id="app" v-cloak>
 		<el-page-header @back="location='..'" content="用户信息"></el-page-header>
 		<template v-if="display">
 			<div class="account-detail" style="margin: 60px 50px 0px;">
@@ -70,6 +67,7 @@
 {% include 'partials/ui_footer.html' %}
 </body>
 <script>
+document.addEventListener('DOMContentLoaded', function () {
 	var vm = new Vue({
 		el: '#app',
 		data: {
@@ -131,6 +129,7 @@
 		},
 		delimiters: ['[[', ']]'],
 	})
+});
 </script>
 
 </html>

@@ -4,16 +4,12 @@
 <head>
 	<title>公会战</title>
 	<meta name='viewport' content='width=device-width, initial-scale=1' charset="utf-8" />
-	<script src="/yobot-depencency/vue@2.6.11/dist/vue.min.js"></script>
-	<script src="/yobot-depencency/axios@0.19.2/dist/axios.min.js"></script>
-	<script src="/yobot-depencency/element-ui@2.13.0/lib/index.js"></script>
-	<link rel="stylesheet" href="/yobot-depencency/element-ui@2.13.0/lib/theme-chalk/index.css">
-	<script src="/yobot-depencency/jquery@2.1.1/jquery.min.js"></script>
+{% include 'partials/vue_head.html' %}
+<script defer src="{{ url_for('yobot_static', filename='clan/panel.js') }}"></script>
 
 	<link rel="stylesheet" href="/yobot-depencency/yocool@final/princessadventure/style.css">
 	
 	<style>
-		[v-cloak] { display: none !important; }
 		#app + .panel-bootstrap { display: none; }
 		#app[v-cloak] + .panel-bootstrap { display: flex; }
 		.el-main{
@@ -33,29 +29,22 @@
 		}
 	</style>
 {% include 'partials/ui_head.html' %}
+{# Only small, content-versioned scripts. Never speculate on authenticated pages or APIs. #}
+{% for script in ['progress', 'excel-export', 'user', 'subscribers'] %}
+<link rel="prefetch" as="script" href="{{ url_for('yobot_static', filename='clan/' ~ script ~ '.js') }}">
+{% endfor %}
 </head>
 
 <body class="ui-clan ui-panel">
+{% with current='panel' %}{% include 'partials/clan_nav.html' %}{% endwith %}
 	<div id="app" v-cloak :aria-busy="!pageReady && !pageError">
         <section v-if="!pageReady" class="panel-loading" role="status" aria-live="polite">
             <span class="panel-loading-brand" aria-hidden="true">YOBOT</span>
             <h2 v-text="pageError ? '暂时无法加载' : '正在加载公会战'"></h2>
             <p v-text="pageError || '正在获取公会与 Boss 数据，请稍候…'"></p>
-            <button v-if="pageError" type="button" class="panel-retry" @click="loadPanel">重新加载</button>
+            <button v-if="pageError" type="button" class="panel-retry" @click="loadPanel()">重新加载</button>
         </section>
         <template v-if="pageReady">
-		<div id="topToolbar">
-			<el-page-header @back="location='../../user'"></el-page-header>
-			
-			<el-menu :default-active="activeIndex" class="el-menu-demo" mode="horizontal" @select="handleSelect">
-				<el-menu-item index="6">排名</el-menu-item>
-				<el-menu-item index="5">我的</el-menu-item>
-				<el-menu-item index="4">统计</el-menu-item>
-				<el-menu-item index="3">查刀</el-menu-item>
-				<el-menu-item index="2">预约</el-menu-item>
-				<el-menu-item index="1">面板</el-menu-item>
-			</el-menu>
-		</div>
 
 		<div v-if="isMobile">
 			<div class="clanname" style="margin-top:60px;">[[groupData.group_name]]</div>
@@ -631,9 +620,6 @@
 {% include 'partials/ui_footer.html' %}
 </body>
 
-<script>
-	var csrf_token = "{{ session['csrf_token'] }}";
-</script>
-<script src="{{ url_for('yobot_static', filename='clan/panel.js') }}"></script>
+{% include 'partials/clan_initial.html' %}
 
 </html>
