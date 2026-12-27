@@ -116,6 +116,8 @@
       <el-collapse v-model="activeNames" @change="bossSetting = !bossSetting">
         <el-collapse-item title="boss设置（点击展开）" name="1">
           <div :hidden="!bossSetting">
+            <el-switch v-model="setting.auto_update_boss" active-text="每月自动更新 Boss（国服、日服）"></el-switch>
+            <p>每月 20 日起每天 05:10（服务器时间）检查国服、日服当月数据。未发布或获取失败时保留原配置，各服当月成功后停止检查。</p>
             <el-button class="boss-fetch-button" style="background-color: greenyellow;font-size: medium;" @click="auto_get_boss_data()">自动获取所有boss数据（除台服）</el-button>
             <el-checkbox v-model="bossUseLatest">允许使用最近一期（当月数据尚未发布时，可能为往期会战）</el-checkbox>
             <div v-for="area_health, area in setting.boss" style="margin-bottom: 5%;">

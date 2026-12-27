@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import json
 import logging
 import os
@@ -8,6 +9,7 @@ import copy
 import tempfile
 from urllib.parse import urljoin
 
+from apscheduler.triggers.cron import CronTrigger
 from playhouse.shortcuts import model_to_dict
 from quart import Quart, jsonify, redirect, request, session, url_for
 
@@ -29,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 class Setting:
     Passive = False
-    Active = False
+    Active = True
     Request = True
 
     def __init__(self,
@@ -41,7 +43,8 @@ class Setting:
         self.boss_id_name = boss_id_name
         config_root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))
         with (config_root / 'packedfiles' / 'default_config.json').open(encoding='utf-8') as config_file:
-            self.configurable_keys = frozenset(json.load(config_file))
+            self.configurable_keys = frozenset(json.load(config_file)) - {'boss_update_months'}
+        self._boss_lock = asyncio.Lock()
 
     def _get_users_json(self, req_querys: dict):
         querys = []
@@ -147,6 +150,13 @@ class Setting:
                 if ('strict_return_seconds' in new_setting and
                         not isinstance(new_setting['strict_return_seconds'], bool)):
                     return jsonify(code=30, message='严谨记录返秒必须是开关值')
+                if ('auto_update_boss' in new_setting and
+                        not isinstance(new_setting['auto_update_boss'], bool)):
+                    return jsonify(code=30, message='每月自动更新 Boss 必须是开关值')
+                # ClanBattle holds references to these dictionaries.
+                for key in ('boss', 'boss_id', 'level_by_cycle'):
+                    if key in new_setting and isinstance(new_setting[key], dict):
+                        self.setting[key].update(new_setting.pop(key))
                 self.setting.update(new_setting)
                 save_setting = self.setting.copy()
                 del save_setting['dirname']
@@ -411,55 +421,83 @@ class Setting:
             use_latest = req.get('use_latest', False)
             if not isinstance(use_latest, bool):
                 return jsonify(code=30, message='Invalid use_latest')
-            new_setting = copy.deepcopy(self.setting)
-            new_names = copy.deepcopy(self.boss_id_name)
-            messages, updated, icon_ids = [], [], set()
-            async with create_session() as client:
-                servers = [server for server in self.setting['boss'] if server in ('cn', 'jp')]
-                results = await asyncio.gather(
-                    *(fetch_boss_data(client, server, use_latest) for server in servers),
-                    return_exceptions=True,
-                )
-                for server, result in zip(servers, results):
-                    if isinstance(result, Exception):
-                        logger.warning('Boss data update failed for %s: %s', server, result)
-                        detail = str(result) or type(result).__name__
-                        messages.append(f'{server} 获取失败：{detail}')
-                        continue
-                    new_setting['boss'][server] = result.health
-                    new_setting['boss_id'][server] = result.ids
-                    new_setting['level_by_cycle'][server] = result.cycles
-                    for number, names in result.names.items():
-                        new_names.setdefault(number, {}).update(names)
-                        icon_ids.update(names)
-                    updated.append(server)
-                    messages.append(f'{server} 已获取 {result.year}-{result.month:02d} Boss 数据')
-            if not updated:
-                return jsonify(code=32, message='\n'.join(messages) or '没有支持自动获取的服务器')
+            async with self._boss_lock:
+                result = await self._update_boss_data(use_latest=use_latest)
+            return jsonify(**result)
 
-            save_setting = {key: value for key, value in new_setting.items()
-                            if key not in ('dirname', 'verinfo')}
+    def jobs(self):
+        trigger = CronTrigger(day='20-31', hour=5, minute=10)
+        return [(trigger, self.update_monthly_boss)]
+
+    async def update_monthly_boss(self):
+        async with self._boss_lock:
+            if not self.setting.get('auto_update_boss', True):
+                return
+            month = datetime.date.today().strftime('%Y-%m')
+            result = await self._update_boss_data(month=month)
+            if result['message']:
+                logger.info('每月 Boss 更新：%s', result['message'])
+
+    async def _update_boss_data(self, use_latest=False, month=None):
+        months = self.setting.get('boss_update_months', {})
+        servers = [server for server in self.setting['boss']
+                   if server in ('cn', 'jp') and (not month or months.get(server) != month)]
+        if not servers:
+            return dict(code=32, message='' if month else '没有支持自动获取的服务器')
+        async with create_session() as client:
+            results = await asyncio.gather(
+                *(fetch_boss_data(client, server, use_latest) for server in servers),
+                return_exceptions=True,
+            )
+
+        if month and not self.setting.get('auto_update_boss', True):
+            return dict(code=0, message='')
+        # Snapshot after network I/O so concurrent changes to other settings survive.
+        new_setting = copy.deepcopy(self.setting)
+        new_names = copy.deepcopy(self.boss_id_name)
+        messages, updated, icon_ids = [], [], set()
+        for server, result in zip(servers, results):
+            if isinstance(result, Exception):
+                logger.warning('Boss data update failed for %s: %s', server, result)
+                detail = str(result) or type(result).__name__
+                messages.append(f'{server} 获取失败：{detail}')
+                continue
+            new_setting['boss'][server] = result.health
+            new_setting['boss_id'][server] = result.ids
+            new_setting['level_by_cycle'][server] = result.cycles
+            for number, names in result.names.items():
+                new_names.setdefault(number, {}).update(names)
+                icon_ids.update(names)
+            new_setting.setdefault('boss_update_months', {})[server] = f'{result.year}-{result.month:02d}'
+            updated.append(server)
+            messages.append(f'{server} 已获取 {result.year}-{result.month:02d} Boss 数据')
+        if not updated:
+            return dict(code=32, message='\n'.join(messages) or '没有支持自动获取的服务器')
+
+        save_setting = {key: value for key, value in new_setting.items()
+                        if key not in ('dirname', 'verinfo')}
+        try:
+            # Names are additive; install them before configuration references new IDs.
+            save_json(os.path.join(self.setting['dirname'], 'BossIdAndName.json'), new_names)
+            save_json(os.path.join(self.setting['dirname'], 'yobot_config.json'), save_setting)
+        except OSError:
+            logger.exception('Cannot save downloaded Boss data')
+            return dict(code=31, message='Boss 数据保存失败，原配置未更新')
+        for key in ('boss', 'boss_id', 'level_by_cycle'):
+            self.setting[key].update({server: new_setting[key][server] for server in updated})
+        self.setting['boss_update_months'] = new_setting['boss_update_months']
+        self.boss_id_name.update(new_names)
+
+        # Icon failures must not discard a successful data update.
+        icon_root = Path(__file__).resolve().parents[1] / 'public' / 'libs' / 'yocool@final' / 'princessadventure' / 'boss_icon'
+        missing = [boss_id for boss_id in icon_ids if not (icon_root / f'{boss_id}.webp').exists()]
+        if missing:
             try:
-                # Names are additive; install them before configuration references new IDs.
-                save_json(os.path.join(self.setting['dirname'], 'BossIdAndName.json'), new_names)
-                save_json(os.path.join(self.setting['dirname'], 'yobot_config.json'), save_setting)
-            except OSError:
-                logger.exception('Cannot save downloaded Boss data')
-                return jsonify(code=31, message='Boss 数据保存失败，原配置未更新')
-            for key in ('boss', 'boss_id', 'level_by_cycle'):
-                self.setting[key].update({server: new_setting[key][server] for server in updated})
-            self.boss_id_name.update(new_names)
-
-            # Icon failures must not discard a successful data update.
-            icon_root = Path(__file__).resolve().parents[1] / 'public' / 'libs' / 'yocool@final' / 'princessadventure' / 'boss_icon'
-            missing = [boss_id for boss_id in icon_ids if not (icon_root / f'{boss_id}.webp').exists()]
-            if missing:
-                try:
-                    await asyncio.wait_for(download_icons(icon_root, missing), timeout=10)
-                except Exception:
-                    logger.warning('Boss data saved but some icons could not be downloaded', exc_info=True)
-                    messages.append('Boss 数据已保存，部分头像下载失败')
-            return jsonify(code=0, message='\n'.join(messages), partial=len(updated) != len(servers))
+                await asyncio.wait_for(download_icons(icon_root, missing), timeout=10)
+            except Exception:
+                logger.warning('Boss data saved but some icons could not be downloaded', exc_info=True)
+                messages.append('Boss 数据已保存，部分头像下载失败')
+        return dict(code=0, message='\n'.join(messages), partial=len(updated) != len(servers))
 
 
 def save_json(path, data):
