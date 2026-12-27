@@ -4,7 +4,6 @@ if (!Object.defineProperty) {
 var vm = new Vue({
     el: '#app',
     data: {
-        activeIndex: null,
         groupData: {},
         battle_id: null,
         data_slot_record_count: [],
@@ -31,31 +30,29 @@ var vm = new Vue({
         confirmVisible: false,
     },
     mounted() {
-        var thisvue = this;
-        axios.post('./api/', {
-            action: 'get_setting',
-            csrf_token: csrf_token,
-        }).then(function (res) {
-            if (res.data.code == 0) {
-                thisvue.groupData = res.data.groupData;
-                thisvue.battle_id = res.data.groupData.battle_id;
-                thisvue.form.game_server = res.data.groupData.game_server;
-                thisvue.form.privacy.allow_guest = Boolean(res.data.privacy & 0x1);
-                thisvue.form.privacy.allow_statistics_api = Boolean(res.data.privacy & 0x2);
-                document.title = res.data.groupData.group_name + ' - 公会战设置';
-                var notify_code = res.data.notification;
-                for (key in thisvue.form.notify) {
-                    thisvue.form.notify[key] = Boolean(notify_code & 1);
-                    notify_code >>= 1;
-                }
-            } else {
-                thisvue.$alert(res.data.message, '加载数据失败');
-            }
-        }).catch(function (error) {
-            thisvue.$alert(error, '加载数据失败');
-        });
+        if (window.clanInitial) {
+            this.applySettings(window.clanInitial);
+            return;
+        }
+        axios.post('./api/', {action: 'get_setting', csrf_token: csrf_token}).then(res => {
+            if (res.data.code !== 0) return this.$alert(res.data.message, '加载数据失败');
+            this.applySettings(res.data);
+        }).catch(error => this.$alert(error, '加载数据失败'));
     },
     methods: {
+        applySettings(data) {
+            this.groupData = data.groupData;
+            this.battle_id = data.groupData.battle_id;
+            this.form.game_server = data.groupData.game_server;
+            this.form.privacy.allow_guest = Boolean(data.privacy & 0x1);
+            this.form.privacy.allow_statistics_api = Boolean(data.privacy & 0x2);
+            document.title = data.groupData.group_name + ' - 公会战设置';
+            let flags = data.notification;
+            for (const key of Object.keys(this.form.notify)) {
+                this.form.notify[key] = Boolean(flags & 1);
+                flags >>= 1;
+            }
+        },
         submit: function (event) {
             var thisvue = this;
             var privacy = (thisvue.form.privacy.allow_guest * 0x1) + (thisvue.form.privacy.allow_statistics_api * 0x2);
@@ -138,28 +135,6 @@ var vm = new Vue({
             }).catch(function (error) {
                 thisvue.$alert(error, '失败');
             });
-        },
-        handleSelect(key, keyPath) {
-            switch (key) {
-                case '1':
-                    window.location = '../';
-                    break;
-                case '2':
-                    window.location = '../subscribers/';
-                    break;
-                case '3':
-                    window.location = '../progress/';
-                    break;
-                case '4':
-                    window.location = '../statistics/';
-                    break;
-                case '5':
-                    window.location = `../my/`;
-                    break;
-                case '6':
-                    window.location = `../clan-rank/`;
-                    break;
-            }
         },
     },
     delimiters: ['[[', ']]'],

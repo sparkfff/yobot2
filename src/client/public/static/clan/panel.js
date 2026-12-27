@@ -6,7 +6,6 @@ var vm = new Vue({
     data: {
         pageReady: false,
         pageError: '',
-        activeIndex: "1",
         groupData: {},
         bossData: { 1:{is_next:false,cycle:0,health:0,full_health:0,icon_id:0,challenger:{}},
                     2:{is_next:false,cycle:0,health:0,full_health:0,icon_id:0,challenger:{}},
@@ -56,7 +55,8 @@ var vm = new Vue({
         challengersList: {1:false,2:false,3:false,4:false,5:false},     //各个正在挑战的玩家列表显示
     },
     mounted() {
-        this.loadPanel();
+        window.addEventListener('pagehide', this.stopPolling);
+        this.loadPanel(window.clanInitial);
     },
     beforeMount () {
         this._layoutQuery = window.matchMedia('(max-width: 767px)');
@@ -69,7 +69,8 @@ var vm = new Vue({
         }
     },
     destroyed: function () {
-        this.leavePage = true;
+        window.removeEventListener('pagehide', this.stopPolling);
+        this.stopPolling();
         if (this._layoutQuery.removeEventListener) {
             this._layoutQuery.removeEventListener('change', this._layoutListener);
         } else {
@@ -94,10 +95,26 @@ var vm = new Vue({
         },
     },
     methods: {
-        loadPanel: function () {
+        loadPanel: function (initial) {
             var thisvue = this;
             this.pageReady = false;
             this.pageError = '';
+            function showPanel(data, members) {
+                thisvue.groupData = data.groupData;
+                thisvue.bossData = data.bossData;
+                thisvue.base_cycle = data.groupData.cycle;
+                thisvue.is_admin = data.selfData.is_admin;
+                thisvue.self_id = data.selfData.user_id;
+                thisvue.members = members;
+                thisvue.boss_num = 1;
+                document.title = data.groupData.group_name + ' - 公会战';
+                thisvue.pageReady = true;
+                thisvue.status_long_polling(initial ? data.bossData : undefined);
+            }
+            if (initial) {
+                showPanel(initial, initial.members);
+                return;
+            }
             return Promise.all([
                 axios.post('./api/', {action: 'get_data', csrf_token: csrf_token}, {timeout: 15000}),
                 axios.post('./api/', {action: 'get_member_list', csrf_token: csrf_token}, {timeout: 15000}),
@@ -107,16 +124,7 @@ var vm = new Vue({
                     thisvue.pageError = (res.data.code !== 0 ? res.data.message : members.data.message) || '加载失败，请稍后重试。';
                     return;
                 }
-                thisvue.groupData = res.data.groupData;
-                thisvue.bossData = res.data.bossData;
-                thisvue.base_cycle = res.data.groupData.cycle;
-                thisvue.is_admin = res.data.selfData.is_admin;
-                thisvue.self_id = res.data.selfData.user_id;
-                thisvue.members = members.data.members;
-                thisvue.boss_num = 1;
-                document.title = res.data.groupData.group_name + ' - 公会战';
-                thisvue.pageReady = true;
-                thisvue.status_long_polling();
+                showPanel(res.data, members.data.members);
             }).catch(function () {
                 thisvue.pageError = '加载失败，请检查网络后重试。';
             });
@@ -130,14 +138,22 @@ var vm = new Vue({
             };
             return qqid;
         },
-        status_long_polling: function () {
+        stopPolling: function () {
+            this.leavePage = true;
+            if (this._poll) this._poll.cancel();
+        },
+        status_long_polling: function (initialBoss) {
+            if (this.leavePage) return;
+            this._poll = axios.CancelToken.source();
             var thisvue = this;
             axios.post("./api/", {
                 action: 'update_boss',
+                initial_boss: initialBoss,
                 timeout: 30,
                 csrf_token: csrf_token,
             }, {
                 timeout: 40000,
+                cancelToken: this._poll.token,
             }).then(function (res) {
                 if (res.data.code == 0) {
                     thisvue.bossData = res.data.bossData;
@@ -320,26 +336,6 @@ var vm = new Vue({
         },
         setting: function(){
             this.$router.push({path:'./setting/'})
-        },
-        handleSelect(key, keyPath) {
-            this.leavePage = true;
-            switch (key) {
-                case '2':
-                    window.location = './subscribers/';
-                    break;
-                case '3':
-                    window.location = './progress/';
-                    break;
-                case '4':
-                    window.location = './statistics/';
-                    break;
-                case '5':
-                    window.location = `./${this.self_id}/`;
-                    break;
-                case '6':
-                    window.location = `./clan-rank/`;
-                    break;
-            }
         },
     },
     delimiters: ['[[', ']]'],

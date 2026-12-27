@@ -1,0 +1,21 @@
+{# Keep navigation usable while Vue and the current page's data load. #}
+{% set root = './' if current == 'panel' else '../' %}
+{% set personal = (session['yobot_user'] | int) ~ '/' if session.get('yobot_user') else 'my/' %}
+<nav id="topToolbar" aria-label="公会战">
+    <a class="el-page-header" href="{{ '../../user/' if current == 'panel' else root }}">
+        <span class="el-page-header__left">
+            <i class="el-icon-back" aria-hidden="true"></i>
+            <span class="el-page-header__title">返回</span>
+        </span>
+    </a>
+    <div class="el-menu el-menu--horizontal">
+        {% for page, path, label in [
+            ('panel', '', '面板'), ('subscribers', 'subscribers/', '预约'),
+            ('progress', 'progress/', '查刀'), ('statistics', 'statistics/', '统计'),
+            ('user', personal, '我的'), ('clan-rank', 'clan-rank/', '排名')
+        ] %}
+        <a href="{{ root ~ path }}" class="el-menu-item{% if current == page %} is-active{% endif %}"
+           {% if current == page %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+    </div>
+</nav>

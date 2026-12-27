@@ -12,7 +12,6 @@ var vm = new Vue({
         tailsDataVisible: false,
         group_name: null,
         reportDate: null,
-        activeIndex: '3',
         multipleSelection: [],
         sendRemindVisible: false,
         send_via_private: false,
@@ -28,11 +27,18 @@ var vm = new Vue({
     },
     mounted() {
         var thisvue = this;
+        const ts = thisvue.get_today() / 1000 + 43200;
+        const data = window.clanInitial;
+        // Keep the existing local date rule even across time zones or a day reset.
+        if (data && ts >= data.day_start && ts < data.day_start + 86400) {
+            this.applyReport(data, data.members);
+            return;
+        }
         axios.all([
             axios.post('../api/', {
                 action: 'get_challenge',
                 csrf_token: csrf_token,
-                ts: (thisvue.get_today() / 1000) + 43200,
+                ts: ts,
             }),
             axios.post('../api/', {
                 action: 'get_member_list',
@@ -47,14 +53,7 @@ var vm = new Vue({
                 thisvue.$alert(memres.data.message, '获取成员失败');
                 return;
             }
-            thisvue.members = memres.data.members;
-            for (m of thisvue.members) {
-                m.finished = 0;
-                m.detail = [];
-            }
-            thisvue.today = res.data.today;
-            thisvue.reportDate = thisvue.get_today();
-            thisvue.refresh(res.data.challenges);
+            thisvue.applyReport(res.data, memres.data.members);
         })).catch(function (error) {
             thisvue.$alert(error, '获取数据失败');
         });
@@ -67,6 +66,16 @@ var vm = new Vue({
         window.removeEventListener('resize', this.updateViewport);
     },
     methods: {
+        applyReport: function (data, members) {
+            this.members = members;
+            for (const m of this.members) {
+                m.finished = 0;
+                m.detail = [];
+            }
+            this.today = data.today;
+            this.reportDate = this.get_today();
+            this.refresh(data.challenges);
+        },
         updateViewport: function () {
             this.isMobile = window.innerWidth <= 1080;
         },
@@ -298,28 +307,6 @@ var vm = new Vue({
             }).then(function () {
                 thisvue.exporting = false;
             });
-        },
-        handleTitleSelect(key, keyPath) {
-            switch (key) {
-                case '1':
-                    window.location = '../';
-                    break;
-                case '2':
-                    window.location = '../subscribers/';
-                    break;
-                case '3':
-                    window.location = '../progress/';
-                    break;
-                case '4':
-                    window.location = '../statistics/';
-                    break;
-                case '5':
-                    window.location = `../my/`;
-                    break;
-                case '6':
-                    window.location = `../clan-rank/`;
-                    break;
-            }
         },
         handleSelectionChange(val) {
             this.multipleSelection = val;

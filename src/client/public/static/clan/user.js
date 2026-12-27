@@ -20,7 +20,6 @@ var vm = new Vue({
         exporting: false,
         isLoading: true,
         challengeData: [],
-        activeIndex: '5',
         qqid: 0,
         nickname: '',
         tempList: [0, 1, 2, 3, 4, 5],
@@ -30,6 +29,12 @@ var vm = new Vue({
         var thisvue = this;
         var pathname = window.location.pathname.split('/');
         thisvue.qqid = parseInt(pathname[pathname.length - 2]);
+        const data = window.clanInitial;
+        if (data) {
+            if (data.code !== 0) this.$alert(data.message, '获取记录失败');
+            else this.applyReport(data, data.members);
+            return;
+        }
         axios.all([
             axios.post('../api/', {
                 action: 'get_user_challenge',
@@ -49,15 +54,18 @@ var vm = new Vue({
                 thisvue.$alert(memres.data.message, '获取成员失败');
                 return;
             }
-            thisvue.members = memres.data.members;
-            thisvue.nickname = res.data.user_info.nickname;
-            thisvue.refresh(res.data.challenges, res.data.game_server);
-            thisvue.isLoading = false;
+            thisvue.applyReport(res.data, memres.data.members);
         })).catch(function (error) {
             thisvue.$alert(error, '获取数据失败');
         });
     },
     methods: {
+        applyReport: function (data, members) {
+            this.members = members;
+            this.nickname = data.user_info.nickname;
+            this.refresh(data.challenges, data.game_server);
+            this.isLoading = false;
+        },
         find_name: function (qqid) {
             for (m of this.members) {
                 if (m.qqid == qqid) {
@@ -174,28 +182,6 @@ var vm = new Vue({
             }).then(function () {
                 thisvue.exporting = false;
             });
-        },
-        handleTitleSelect(key, keyPath) {
-            switch (key) {
-                case '1':
-                    window.location = '../';
-                    break;
-                case '2':
-                    window.location = '../subscribers/';
-                    break;
-                case '3':
-                    window.location = '../progress/';
-                    break;
-                case '4':
-                    window.location = '../statistics/';
-                    break;
-                case '5':
-                    window.location = `../my/`;
-                    break;
-                case '6':
-                    window.location = `../clan-rank/`;
-                    break;
-            }
         },
     },
     delimiters: ['[[', ']]'],

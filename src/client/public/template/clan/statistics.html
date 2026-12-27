@@ -4,11 +4,7 @@
 <head>
 	<title>数据分析</title>
 	<meta name='viewport' content='width=device-width, initial-scale=1' charset="utf-8" />
-	<script src="/yobot-depencency/vue@2.6.11/dist/vue.min.js"></script>
-	<script src="/yobot-depencency/axios@0.19.2/dist/axios.min.js"></script>
-	<script src="/yobot-depencency/element-ui@2.13.0/lib/index.js"></script>
-	<link rel="stylesheet" href="/yobot-depencency/element-ui@2.13.0/lib/theme-chalk/index.css">
-	<script src="/yobot-depencency/jquery@2.1.1/jquery.min.js"></script>
+{% with use_axios=false %}{% include 'partials/vue_head.html' %}{% endwith %}
 
 	<link rel="stylesheet" href="/yobot-depencency/yocool@final/princessadventure/style.css">
 	<style>
@@ -108,19 +104,8 @@
 </head>
 
 <body class="ui-clan ui-statistics">
-	<div id="app">
-		<div id="topToolbar">
-			<el-page-header @back="location='..'" content=""></el-page-header>
-			
-			<el-menu :default-active="activeIndex" class="el-menu-demo" mode="horizontal" @select="handleTitleSelect">
-				<el-menu-item index="6">排名</el-menu-item>
-				<el-menu-item index="5">我的</el-menu-item>
-				<el-menu-item index="4">统计</el-menu-item>
-				<el-menu-item index="3">查刀</el-menu-item>
-				<el-menu-item index="2">预约</el-menu-item>
-				<el-menu-item index="1">面板</el-menu-item>
-			</el-menu>
-		</div>
+{% with current='statistics' %}{% include 'partials/clan_nav.html' %}{% endwith %}
+	<div id="app" v-cloak>
 		<el-container style="margin-top: 50px"></el-container>
 		<div class="Service-box">
 			<div class="Service-content clearfix">
@@ -187,7 +172,11 @@
 {% include 'partials/ui_footer.html' %}
 </body>
 
-<script src="{{ url_for('yobot_static', filename='clan/statistics.js') }}"></script>
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        new Vue({el: '#app'});
+    });
+</script>
 {% if allow_api %}
 <script>
     const apiurl = new URL('api/', window.location.href);

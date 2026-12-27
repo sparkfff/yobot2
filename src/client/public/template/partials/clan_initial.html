@@ -1,0 +1,8 @@
+<script>
+    var csrf_token = {{ session.get('csrf_token', '') | tojson }};
+    var clanInitial = {{ initial | default(none) | tojson }};
+    // History restoration must not resurrect an old clan snapshot or a stopped poll.
+    window.addEventListener('pageshow', function (event) {
+        if (event.persisted) window.location.reload();
+    });
+</script>

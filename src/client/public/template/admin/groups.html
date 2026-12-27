@@ -4,15 +4,13 @@
 <head>
     <title>yobot公会管理</title>
     <meta name='viewport' content='width=device-width, initial-scale=1' charset="utf-8" />
-    <script src="/yobot-depencency/vue@2.6.11/dist/vue.min.js"></script>
-    <script src="/yobot-depencency/axios@0.19.2/dist/axios.min.js"></script>
-    <script src="/yobot-depencency/element-ui@2.13.0/lib/index.js"></script>
-    <link rel="stylesheet" href="/yobot-depencency/element-ui@2.13.0/lib/theme-chalk/index.css">
+{% include 'partials/vue_head.html' %}
+<script defer src="{{ url_for('yobot_static', filename='admin/groups.js') }}"></script>
 {% include 'partials/ui_head.html' %}
 </head>
 
 <body class="ui-admin">
-    <div id="app">
+    <div id="app" v-cloak>
         <el-page-header @back="location='..'" content="yobot公会管理"></el-page-header>
         <el-table :data="groupData" style="width: 100%" stripe>
             <el-table-column prop="group_id" label="群号" min-width="100" sortable></el-table-column>
@@ -36,6 +34,5 @@
     var api_path = "{{ url_for('yobot_groups_api') }}";
     var csrf_token = "{{ session['csrf_token'] }}";
 </script>
-<script src="{{ url_for('yobot_static', filename='admin/groups.js') }}"></script>
 
 </html>
