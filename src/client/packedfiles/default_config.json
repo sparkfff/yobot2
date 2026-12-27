@@ -26,6 +26,8 @@
     "gongan_info": "",
     "web_gzip": 0,
 
+    "auto_update_boss": true,
+    "boss_update_months": {},
     "boss":{
         "jp": [
             [6000000, 8000000, 10000000, 12000000, 15000000],

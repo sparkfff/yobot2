@@ -97,7 +97,8 @@ class BossUpdateRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.names = {'1': {'1': 'Old'}}
         self.app = Quart(__name__)
         self.app.secret_key = 'test'
-        Setting(self.setting, None, self.names).register_routes(self.app)
+        self.plugin = Setting(self.setting, None, self.names)
+        self.plugin.register_routes(self.app)
         self.client = self.app.test_client()
 
     def tearDown(self):
@@ -120,6 +121,46 @@ class BossUpdateRoutesTests(unittest.IsolatedAsyncioTestCase):
                 response = await self.client.post('/admin/setting/auto_get_boss_data/',
                     json={'csrf_token': 'test', 'use_latest': use_latest})
             return await response.get_json(), fetch
+
+    def test_monthly_schedule(self):
+        (trigger, callback), = self.plugin.jobs()
+        self.assertTrue(self.plugin.Active)
+        self.assertEqual(callback, self.plugin.update_monthly_boss)
+        for month, last in [(2, 28), (4, 30), (5, 31)]:
+            now = trigger.timezone.localize(datetime.datetime(2026, month, 1))
+            fire = trigger.get_next_fire_time(None, now)
+            for day in range(20, last + 1):
+                self.assertEqual(fire, now.replace(day=day, hour=5, minute=10))
+                fire = trigger.get_next_fire_time(fire, fire)
+            self.assertEqual((fire.month, fire.day), (month + 1, 20))
+
+    async def test_monthly_retry_restart_and_rollover(self):
+        today = datetime.date.today()
+        data = parse_boss_data(fixture(today.year, today.month), today)
+        month = today.strftime('%Y-%m')
+        fetch = AsyncMock(side_effect=[data, BossDataError('missing'), data, data, data])
+        with patch('ybplugins.settings.create_session', return_value=AsyncMock()), \
+                patch('ybplugins.settings.fetch_boss_data', fetch), \
+                patch('ybplugins.settings.download_icons', new=AsyncMock()):
+            await self.plugin.update_monthly_boss()
+            saved = json.loads((Path(self.tmp.name) / 'yobot_config.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved['boss_update_months'], {'cn': month})
+            saved['dirname'] = self.tmp.name
+            restarted = Setting(saved, None, self.names)
+            await restarted.update_monthly_boss()
+            await restarted.update_monthly_boss()
+            self.assertEqual([call.args[1:] for call in fetch.await_args_list],
+                             [('cn', False), ('jp', False), ('jp', False)])
+            saved['boss_update_months'] = {'cn': '2000-12', 'jp': '2000-12'}
+            await restarted.update_monthly_boss()
+            self.assertEqual(fetch.await_count, 5)
+            self.assertEqual(saved['boss_update_months'], {'cn': month, 'jp': month})
+
+    async def test_disabled_monthly_update(self):
+        self.setting['auto_update_boss'] = False
+        with patch('ybplugins.settings.create_session') as create:
+            await self.plugin.update_monthly_boss()
+            create.assert_not_called()
 
     async def test_all_failure_does_not_save_or_mutate(self):
         original = copy.deepcopy(self.setting)
